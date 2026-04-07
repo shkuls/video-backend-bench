@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Backend Benchmark</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #1a1a2e; color: #eee; font-family: 'Segoe UI', system-ui, sans-serif; }
+
+    header {
+      padding: 10px 24px;
+      background: #16213e;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid #0f3460;
+    }
+    header h1 { font-size: 16px; font-weight: 600; white-space: nowrap; }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .control-group label {
+      font-size: 11px;
+      color: #a0a0c0;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    select, input[type="range"] { background: #0f3460; color: #eee; border: 1px solid #1a4080; border-radius: 4px; padding: 3px 6px; font-size: 12px; }
+    select { cursor: pointer; }
+    input[type="range"] { width: 80px; }
+    button {
+      color: white;
+      border: none;
+      border-radius: 4px;
+      padding: 5px 14px;
+      font-size: 12px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover { filter: brightness(0.9); }
+    .btn-start { background: #e94560; }
+    .btn-start.active { background: #28a745; }
+    .btn-stress { background: #ff6b00; }
+    .btn-stress.active { background: #e94560; animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.7; } }
+
+    .value-display { font-size: 12px; color: #7eb8da; min-width: 28px; text-align: center; }
+
+    .streams {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding: 8px;
+      height: calc(100vh - 54px);
+    }
+
+    .stream-panel {
+      background: #16213e;
+      border-radius: 6px;
+      border: 1px solid #0f3460;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .stream-header {
+      padding: 6px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #0f3460;
+    }
+    .stream-header h2 { font-size: 13px; font-weight: 600; }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: #666;
+    }
+    .status-dot.connected { background: #28a745; }
+    .status-dot.connecting { background: #ffc107; }
+
+    .canvas-container {
+      flex: 1;
+      position: relative;
+      background: #000;
+    }
+    .canvas-container canvas.video-canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .metrics-overlay {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: rgba(0, 0, 0, 0.8);
+      padding: 5px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+      line-height: 1.5;
+    }
+    .metric-row { display: flex; justify-content: space-between; gap: 10px; }
+    .metric-label { color: #a0a0c0; }
+    .metric-value { color: #7eb8da; }
+    .metric-value.warn { color: #ffc107; }
+    .metric-value.bad { color: #e94560; }
+
+    /* Latency sparkline graph at bottom of each panel */
+    .latency-graph {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 60px;
+      pointer-events: none;
+    }
+
+    .webcam-preview {
+      position: fixed;
+      bottom: 12px;
+      right: 12px;
+      width: 140px;
+      border-radius: 6px;
+      border: 2px solid #0f3460;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Video Backend Benchmark</h1>
+    <div class="controls">
+      <div class="control-group">
+        <label>Effect</label>
+        <select id="effect">
+          <option value="edge">Edge Detect</option>
+          <option value="grayscale">Grayscale</option>
+          <option value="blur">Blur</option>
+          <option value="invert">Invert</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Resolution</label>
+        <select id="resolution">
+          <option value="480">480p</option>
+          <option value="720">720p</option>
+          <option value="1080">1080p</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>FPS</label>
+        <input type="range" id="fps" min="5" max="120" value="20">
+        <span class="value-display" id="fps-val">20</span>
+      </div>
+      <div class="control-group">
+        <label>Quality</label>
+        <input type="range" id="quality" min="20" max="95" value="60" step="5">
+        <span class="value-display" id="quality-val">60%</span>
+      </div>
+      <div class="control-group">
+        <label>Delay</label>
+        <input type="range" id="delay" min="0" max="300" value="0" step="10">
+        <span class="value-display" id="delay-val">0ms</span>
+      </div>
+      <button class="btn-stress" id="stress-btn" onclick="toggleStress()">STRESS</button>
+      <button class="btn-start" id="start-btn" onclick="toggleStream()">Start</button>
+    </div>
+  </header>
+
+  <div class="streams">
+    <div class="stream-panel" id="panel-python">
+      <div class="stream-header">
+        <h2>Python (FastAPI + OpenCV)</h2>
+        <div class="status-dot" id="status-python"></div>
+      </div>
+      <div class="canvas-container">
+        <canvas class="video-canvas" id="canvas-python" width="640" height="480"></canvas>
+        <div class="metrics-overlay" id="metrics-python">
+          <div class="metric-row"><span class="metric-label">FPS Out:</span><span class="metric-value" id="fps-out-python">--</span></div>
+          <div class="metric-row"><span class="metric-label">Latency:</span><span class="metric-value" id="latency-python">--</span></div>
+          <div class="metric-row"><span class="metric-label">Lat Max:</span><span class="metric-value" id="latency-max-python">--</span></div>
+          <div class="metric-row"><span class="metric-label">Dropped:</span><span class="metric-value" id="dropped-python">0</span></div>
+          <div class="metric-row"><span class="metric-label">Process:</span><span class="metric-value" id="process-python">--</span></div>
+          <div class="metric-row"><span class="metric-label">Pending:</span><span class="metric-value" id="pending-python">0</span></div>
+        </div>
+        <canvas class="latency-graph" id="graph-python"></canvas>
+      </div>
+    </div>
+
+    <div class="stream-panel" id="panel-rust">
+      <div class="stream-header">
+        <h2>Rust (Axum + Tokio) [backpressure]</h2>
+        <div class="status-dot" id="status-rust"></div>
+      </div>
+      <div class="canvas-container">
+        <canvas class="video-canvas" id="canvas-rust" width="640" height="480"></canvas>
+        <div class="metrics-overlay" id="metrics-rust">
+          <div class="metric-row"><span class="metric-label">FPS Out:</span><span class="metric-value" id="fps-out-rust">--</span></div>
+          <div class="metric-row"><span class="metric-label">Latency:</span><span class="metric-value" id="latency-rust">--</span></div>
+          <div class="metric-row"><span class="metric-label">Lat Max:</span><span class="metric-value" id="latency-max-rust">--</span></div>
+          <div class="metric-row"><span class="metric-label">Dropped:</span><span class="metric-value" id="dropped-rust">0</span></div>
+          <div class="metric-row"><span class="metric-label">Process:</span><span class="metric-value" id="process-rust">--</span></div>
+          <div class="metric-row"><span class="metric-label">Pending:</span><span class="metric-value" id="pending-rust">0</span></div>
+        </div>
+        <canvas class="latency-graph" id="graph-rust"></canvas>
+      </div>
+    </div>
+
+    <div class="stream-panel" id="panel-ts">
+      <div class="stream-header">
+        <h2>TypeScript (Bun + Sharp)</h2>
+        <div class="status-dot" id="status-ts"></div>
+      </div>
+      <div class="canvas-container">
+        <canvas class="video-canvas" id="canvas-ts" width="640" height="480"></canvas>
+        <div class="metrics-overlay" id="metrics-ts">
+          <div class="metric-row"><span class="metric-label">FPS Out:</span><span class="metric-value" id="fps-out-ts">--</span></div>
+          <div class="metric-row"><span class="metric-label">Latency:</span><span class="metric-value" id="latency-ts">--</span></div>
+          <div class="metric-row"><span class="metric-label">Lat Max:</span><span class="metric-value" id="latency-max-ts">--</span></div>
+          <div class="metric-row"><span class="metric-label">Dropped:</span><span class="metric-value" id="dropped-ts">0</span></div>
+          <div class="metric-row"><span class="metric-label">Process:</span><span class="metric-value" id="process-ts">--</span></div>
+          <div class="metric-row"><span class="metric-label">Pending:</span><span class="metric-value" id="pending-ts">0</span></div>
+        </div>
+        <canvas class="latency-graph" id="graph-ts"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <video id="webcam" class="webcam-preview" autoplay muted playsinline></video>
+
+  <script src="app.js"></script>
+</body>
+</html>
